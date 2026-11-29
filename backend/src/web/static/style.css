@@ -116,3 +116,43 @@ label small { font-weight: 400; }
 .eng-blank { background: transparent; }
 .eng-steps { margin-top: 18px; }
 .eng-steps summary { cursor: pointer; color: var(--accent); font-weight: 600; margin-bottom: 10px; }
+
+/* Pantry (3D kitchen) */
+body.full { display: flex; flex-direction: column; height: 100vh; }
+body.full main { max-width: none; padding: 0; flex: 1; min-height: 0; width: 100%; }
+.pantry { display: grid; grid-template-columns: 1fr 380px; height: 100%; }
+@media (max-width: 860px) { .pantry { grid-template-columns: 1fr; grid-template-rows: 55vh auto; height: auto; }
+                            body.full { height: auto; } }
+.pantry-scene { position: relative; overflow: hidden; background: #dfe3e0; min-height: 300px; }
+.pantry-scene canvas { display: block; touch-action: none; }
+.pantry-hint { position: absolute; left: 12px; bottom: 10px; font-size: .8rem; color: #4b524e;
+               background: rgb(255 255 255 / .7); padding: 3px 9px; border-radius: 999px; pointer-events: none; }
+.pantry-tip { position: absolute; pointer-events: none; background: #1f2421; color: #fff; font-size: .8rem;
+              padding: 3px 8px; border-radius: 6px; white-space: nowrap; transform: translate(12px, -50%); }
+.pantry-reset { position: absolute; left: 12px; top: 12px; }
+.pantry-side { border-left: 1px solid var(--line); background: var(--card); padding: 18px; overflow-y: auto; }
+.pantry-side h2 { font-size: 1.25rem; margin: 0 0 2px; }
+.pantry-side h3 { font-size: .8rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted);
+                  margin: 18px 0 6px; display: flex; justify-content: space-between; cursor: pointer; }
+.pantry-side h3.on { color: var(--accent); }
+.pantry-side form { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.pantry-side select { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line);
+                      border-radius: 8px; padding: 8px 10px; width: 100%; }
+.stock { list-style: none; padding: 0; margin: 0; }
+.stock li { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line);
+            font-size: .95rem; }
+.stock li.on { background: var(--accent-soft); }
+.stock .name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.stock .sub { display: block; font-size: .78rem; color: var(--muted); }
+.stock .sub.old { color: var(--danger); font-weight: 600; }
+.stock .empty-shelf { color: var(--muted); font-size: .85rem; font-style: italic; }
+.stock .swatch { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+.icon-btn { background: transparent; color: var(--muted); border: 1px solid var(--line); padding: 2px 8px;
+            font-size: .8rem; font-weight: 400; border-radius: 6px; }
+.icon-btn:hover { color: var(--danger); border-color: var(--danger); }
+.stock select { width: auto; max-width: 120px; padding: 2px 4px; font-size: .8rem; }
+.cupboard-list { list-style: none; padding: 0; margin: 0; }
+.cupboard-list li { display: flex; justify-content: space-between; padding: 7px 0;
+                    border-bottom: 1px solid var(--line); cursor: pointer; }
+.cupboard-list li:hover { color: var(--accent); }
+.form-error { color: var(--danger); font-size: .85rem; margin: 0; }

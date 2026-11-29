@@ -49,3 +49,24 @@
 - Web UI: Normal/Engineering toggle in the top bar. Engineering view shows the recipe as a
   "Cooking for Engineers" table (ingredients left, each step spanning what it combines),
   built from the step graph, or from step sections/order when there is no graph.
+
+## 29.11.26
+
+### Done
+- Pantry prototype (`/pantry` in the web UI): 3D model of the kitchen in Three.js (client-side,
+  vendored in `web/static/vendor/three`, no build step), built from the Sigdal drawings F-404.
+  Click a cupboard to open it (doors swing, drawers slide out), see items per shelf, add / move /
+  remove items, search "where is…", "use soon" list from best-before dates.
+- New tables `pantry_cupboards`, `pantry_shelves`, `pantry_items` (`web/pantry.py`, created and
+  seeded with the kitchen layout on first start). Items keep a lowercase `ingredient_key` and an
+  `ingredient_id` when the name matches a recipe ingredient, ready for "cook from what I have".
+- JSON API: `GET /api/pantry`, `GET /api/pantry/items?q=`, `POST /api/pantry/items`,
+  `PATCH|DELETE /api/pantry/items/<id>`.
+
+- Layout fixes from Kristian: unit 3 is the fridge (top) / freezer (bottom), sink cupboard 4
+  holds bins (not storage), wall-cupboard 11 is half microwave. Dishwasher now looks like one.
+  The layout in `pantry.py` is now synced into the DB on every start (items keep their shelf).
+
+### Open
+- Some measurements are guesses (marked GUESS in `pantry.py`): shelf counts, drawer heights,
+  carcass depths, which half of 11 is the microwave. Photos as textures later.

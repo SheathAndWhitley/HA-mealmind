@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Pantry · MealMind{% endblock %}
+{% block body_class %}full{% endblock %}
+{% block head %}
+<script type="importmap">
+  {"imports": {"three": "{{ url_for('static', filename='vendor/three/three.module.min.js') }}",
+               "three/addons/": "{{ url_for('static', filename='vendor/three/') }}"}}
+</script>
+<script type="module" src="{{ url_for('static', filename='pantry.js') }}"></script>
+{% endblock %}
+{% block content %}
+<div class="pantry">
+  <div class="pantry-scene" id="scene">
+    <div class="pantry-hint" id="hint">Drag to look around · scroll to zoom · click a cupboard to open it</div>
+    <div class="pantry-tip" id="tip" hidden></div>
+    <button class="pantry-reset" id="reset" type="button" hidden>← Whole kitchen</button>
+  </div>
+  <aside class="pantry-side" id="side">
+    <p class="muted">Loading kitchen…</p>
+  </aside>
+</div>
+{% endblock %}

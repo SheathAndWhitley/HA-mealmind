@@ -68,6 +68,10 @@ python -m py_compile backend/src/bot/*.py backend/src/*.py   # quick syntax chec
   or by hand; delete. No login. A Normal/Engineering toggle (cookie `view`) switches the
   recipe page to a "Cooking for Engineers" table built by `web/engineering.py` from the step
   graph (`next_step_id`) or, if missing, from step sections / step order.
+- `backend/src/web/pantry.py` + `templates/pantry.html` + `static/pantry.js` — Pantry: 3D kitchen
+  (Three.js, vendored in `static/vendor/three`, loaded via an import map) with cupboards, shelves and
+  items. Layout in mm from the Sigdal drawings (`DEFAULT_LAYOUT`, synced into
+  `pantry_cupboards`/`pantry_shelves` on every start, so edit the layout there); items in `pantry_items`. JSON API under `/api/pantry`.
 - `Dockerfile`, `docker-compose.yml` — one image, two services: `bot` and `web`
   (`network_mode: host`, shared `backend/src/db` volume). Runtime deps in `requirements-app.txt`.
 - `backend/src/db/recipes.db` — data. `schema.sql` is out of date (Postgres syntax); the

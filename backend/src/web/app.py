@@ -23,6 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import recipe_scraper  # noqa: E402
 
 import engineering  # noqa: E402  (same folder as this file)
+import pantry  # noqa: E402
 
 DB_PATH = recipe_scraper.DB_PATH
 MAX_URLS_PER_SUBMIT = 10
@@ -43,6 +44,7 @@ def _prepare_db() -> None:
     conn = sqlite3.connect(DB_PATH)
     try:
         recipe_scraper.ensure_schema(conn)
+        pantry.ensure_schema(conn)  # after the recipe tables: pantry_items references ingredients
     finally:
         conn.close()
     _db_ready = True
@@ -54,6 +56,10 @@ def get_db() -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON;")
     return conn
+
+
+pantry.get_db = get_db
+app.register_blueprint(pantry.bp)
 
 
 @app.template_filter("amount")

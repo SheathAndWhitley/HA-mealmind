@@ -5,8 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}MealMind{% endblock %}</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  {% block head %}{% endblock %}
 </head>
-<body>
+<body class="{% block body_class %}{% endblock %}">
   <header class="topbar">
     <a class="brand" href="{{ url_for('index') }}">MealMind</a>
     <nav>
@@ -15,6 +16,7 @@
         <a class="{{ 'on' if view == 'engineering' }}" href="{{ url_for('set_view', mode='engineering', next=request.full_path) }}">Engineering</a>
       </div>
       <a href="{{ url_for('index') }}">Recipes</a>
+      <a href="{{ url_for('pantry.pantry_page') }}">Pantry</a>
       <a class="button" href="{{ url_for('add') }}">+ Add recipe</a>
     </nav>
   </header>
