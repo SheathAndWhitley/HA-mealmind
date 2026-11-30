@@ -24,6 +24,10 @@ import recipe_scraper  # noqa: E402
 
 import engineering  # noqa: E402  (same folder as this file)
 import pantry  # noqa: E402
+import suggest  # noqa: E402  (pantry "Cook now" page)
+import editing  # noqa: E402
+from api import api  # noqa: E402  (JSON API for the Home Assistant integration)
+import taste  # noqa: E402  (ratings + taste pages)
 
 DB_PATH = recipe_scraper.DB_PATH
 MAX_URLS_PER_SUBMIT = 10
@@ -45,6 +49,7 @@ def _prepare_db() -> None:
     try:
         recipe_scraper.ensure_schema(conn)
         pantry.ensure_schema(conn)  # after the recipe tables: pantry_items references ingredients
+        taste.ensure_schema(conn)
     finally:
         conn.close()
     _db_ready = True
@@ -60,6 +65,13 @@ def get_db() -> sqlite3.Connection:
 
 pantry.get_db = get_db
 app.register_blueprint(pantry.bp)
+suggest.get_db = get_db
+app.register_blueprint(suggest.bp)
+editing.get_db = get_db
+app.register_blueprint(editing.bp)
+app.register_blueprint(api)
+taste.get_db = get_db
+app.register_blueprint(taste.bp)
 
 
 @app.template_filter("amount")
@@ -119,7 +131,8 @@ def index():
 
     sql = """
         SELECT m.recipe_id, m.title, m.description, m.preptime_minutes, m.cooktime_minutes,
-               m.continent, m.servings, m.image_url,
+               m.continent, m.servings, m.image_url, m.version_name,
+               (SELECT count(*) FROM recipe_meta v WHERE v.parent_id = m.recipe_id) AS n_versions,
                (SELECT group_concat(t.name, '|') FROM recipe_tags rt
                   JOIN tags t ON t.tag_id = rt.tag_id WHERE rt.recipe_id = m.recipe_id) AS tags
         FROM recipe_meta m
@@ -136,7 +149,9 @@ def index():
         sql += """ AND EXISTS (SELECT 1 FROM recipe_tags rt JOIN tags t ON t.tag_id = rt.tag_id
                                WHERE rt.recipe_id = m.recipe_id AND t.name = ?)"""
         params.append(tag)
-    sql += " ORDER BY m.title"
+    if not q and not tag:
+        sql += " AND m.parent_id IS NULL"  # versions show on their original's page
+    sql += " ORDER BY m.title, m.parent_id IS NOT NULL, m.version_name"
 
     with get_db() as conn:
         recipes = conn.execute(sql, params).fetchall()
@@ -144,7 +159,7 @@ def index():
             SELECT t.name, count(*) AS n FROM recipe_tags rt JOIN tags t ON t.tag_id = rt.tag_id
             GROUP BY t.name ORDER BY n DESC, t.name LIMIT 15
         """).fetchall()
-        total = conn.execute("SELECT count(*) FROM recipe_meta").fetchone()[0]
+        total = conn.execute("SELECT count(*) FROM recipe_meta WHERE parent_id IS NULL").fetchone()[0]
     return render_template("index.html", recipes=recipes, top_tags=top_tags,
                            q=q, tag=tag, total=total)
 
@@ -170,13 +185,15 @@ def recipe(recipe_id: int):
             SELECT t.name, t.category FROM recipe_tags rt JOIN tags t ON t.tag_id = rt.tag_id
             WHERE rt.recipe_id = ? ORDER BY t.category, t.name
         """, (recipe_id,)).fetchall()
+        versions = editing.family(conn, meta)
     source_is_link = meta["source_url"].startswith(("http://", "https://"))
     table = None
     if current_view() == "engineering":
         table = engineering.build_table([dict(s) for s in steps],
                                         [dict(i) for i in ingredients], format_qty)
     return render_template("recipe.html", meta=meta, ingredients=ingredients, steps=steps,
-                           tags=tags, source_is_link=source_is_link, table=table)
+                           tags=tags, source_is_link=source_is_link, table=table,
+                           versions=versions)
 
 
 @app.post("/recipe/<int:recipe_id>/delete")
@@ -184,6 +201,7 @@ def delete_recipe(recipe_id: int):
     with get_db() as conn:
         title = conn.execute("SELECT title FROM recipe_meta WHERE recipe_id = ?",
                              (recipe_id,)).fetchone()
+        editing.before_delete(conn, recipe_id)
         conn.execute("DELETE FROM recipe_meta WHERE recipe_id = ?", (recipe_id,))
     if title:
         flash(f"Deleted “{title[0]}”.", "ok")

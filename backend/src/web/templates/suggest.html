@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}Cook from the pantry · MealMind{% endblock %}
+{% block content %}
+<h1>Cook from the pantry</h1>
+<p class="muted">
+  Recipes ranked by how much you already have ({{ n_items }} item{{ '' if n_items == 1 else 's' }} in the
+  <a href="{{ url_for('pantry.pantry_page') }}">pantry</a>), with a boost for things that should be used soon.
+  Salt, pepper and water are assumed.
+</p>
+<div class="chips">
+  {% for n, label in [(None, 'Any'), (0, 'Nothing to buy'), (2, 'Buy ≤ 2'), (5, 'Buy ≤ 5')] %}
+    <a class="chip {% if max_missing == n %}active{% endif %}"
+       href="{{ url_for('suggest.suggest_page', max_missing=n) }}">{{ label }}</a>
+  {% endfor %}
+</div>
+
+{% if results %}
+<div class="grid">
+  {% for r in results %}
+  <a class="card" href="{{ url_for('recipe', recipe_id=r.recipe_id) }}">
+    {% if r.image_url %}<img class="thumb" src="{{ r.image_url }}" alt="" loading="lazy" referrerpolicy="no-referrer">{% endif %}
+    <h2>{{ r.title|cap }}</h2>
+    <div class="progress" title="{{ (r.coverage * 100)|round|int }}% of ingredients in stock"><div style="width: {{ (r.coverage * 100)|round|int }}%"></div></div>
+    <p class="meta">
+      {{ (r.coverage * 100)|round|int }}% in stock
+      · ⏱ {{ r.preptime_minutes + r.cooktime_minutes }} min
+      {% if r.servings %} · 🍽 {{ r.servings }}{% endif %}
+    </p>
+    {% if r.uses_soon %}<p class="meta soon">Uses soon: {{ r.uses_soon|join(', ') }}</p>{% endif %}
+    {% if r.missing %}<p class="meta">To buy: {{ r.missing[:6]|join(', ') }}{% if r.missing|length > 6 %} +{{ r.missing|length - 6 }}{% endif %}</p>
+    {% else %}<p class="meta"><strong>Nothing to buy</strong></p>{% endif %}
+    {% if r.partial %}<p class="meta muted">Check: {{ r.partial|join(', ') }}</p>{% endif %}
+  </a>
+  {% endfor %}
+</div>
+{% elif n_items == 0 %}
+<p class="empty">The pantry is empty. <a href="{{ url_for('pantry.pantry_page') }}">Add what you have</a> to get suggestions.</p>
+{% else %}
+<p class="empty">No recipe uses what's in the pantry{% if max_missing is not none %} with that few things to buy{% endif %}.</p>
+{% endif %}
+{% endblock %}

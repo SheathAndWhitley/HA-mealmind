@@ -4,7 +4,27 @@
 <a class="back" href="{{ url_for('index') }}">← All recipes</a>
 <article class="recipe">
   {% if meta.image_url %}<img class="hero" src="{{ meta.image_url }}" alt="" referrerpolicy="no-referrer">{% endif %}
-  <h1>{{ meta.title|cap }}</h1>
+  <h1>{{ meta.title|cap }}{% if meta.version_name %} <span class="version-tag">{{ meta.version_name }}</span>{% endif %}</h1>
+  {% with recipe_id = meta.recipe_id %}{% include "_rating.html" %}{% endwith %}
+
+  <div class="recipe-actions">
+    {% if versions|length > 1 %}
+    <nav class="chips versions" aria-label="Versions">
+      {% for v in versions %}
+      <a class="chip {% if v.recipe_id == meta.recipe_id %}active{% endif %}"
+         href="{{ url_for('recipe', recipe_id=v.recipe_id) }}">{{ v.version_name or ('Original' if not v.parent_id else v.title|cap) }}</a>
+      {% endfor %}
+    </nav>
+    {% endif %}
+    <a class="button secondary" href="{{ url_for('editing.edit', recipe_id=meta.recipe_id) }}">Edit</a>
+    <details class="new-version">
+      <summary class="button secondary">New version</summary>
+      <form method="post" action="{{ url_for('editing.new_version', recipe_id=meta.recipe_id) }}">
+        <input name="version_name" maxlength="60" required placeholder="Name, e.g. veggie" aria-label="Version name">
+        <button type="submit">Duplicate</button>
+      </form>
+    </details>
+  </div>
   {% if meta.description %}<p class="lead">{{ meta.description }}</p>{% endif %}
 
   <div class="facts">
@@ -91,9 +111,10 @@
       Source:
       {% if source_is_link %}<a href="{{ meta.source_url }}" target="_blank" rel="noopener">{{ meta.source or meta.source_url }}</a>
       {% else %}{{ meta.source or 'manual' }}{% endif %}
+      {% if meta.parent_id %}· version of <a href="{{ url_for('recipe', recipe_id=meta.parent_id) }}">{{ versions[0].title|cap }}</a>{% endif %}
     </span>
     <form method="post" action="{{ url_for('delete_recipe', recipe_id=meta.recipe_id) }}"
-          onsubmit="return confirm('Delete this recipe? This cannot be undone.');">
+          onsubmit="return confirm('Delete this {{ 'version' if meta.parent_id else 'recipe' }}? This cannot be undone.');">
       <button class="danger" type="submit">Delete</button>
     </form>
   </footer>

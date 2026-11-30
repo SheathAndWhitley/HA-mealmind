@@ -156,3 +156,43 @@ body.full main { max-width: none; padding: 0; flex: 1; min-height: 0; width: 100
                     border-bottom: 1px solid var(--line); cursor: pointer; }
 .cupboard-list li:hover { color: var(--accent); }
 .form-error { color: var(--danger); font-size: .85rem; margin: 0; }
+
+/* recipe editing and versions */
+.button.secondary, summary.button.secondary { background: var(--accent-soft); color: var(--accent); }
+.version-tag { font-size: .8rem; font-weight: 600; vertical-align: middle; background: var(--accent-soft);
+               color: var(--accent); border-radius: 999px; padding: 2px 10px; }
+.card h2 .version-tag { font-size: .7rem; }
+.recipe-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 6px 0 4px; }
+.recipe-actions .versions { margin: 0 6px 0 0; }
+.new-version { position: relative; }
+.new-version summary { list-style: none; display: inline-block; }
+.new-version summary::-webkit-details-marker { display: none; }
+.new-version form { position: absolute; z-index: 5; top: calc(100% + 6px); left: 0; display: flex; gap: 8px;
+                    width: 320px; background: var(--card); border: 1px solid var(--line);
+                    border-radius: var(--radius); padding: 10px; box-shadow: 0 6px 18px rgb(0 0 0 / .12); }
+.edit-panel textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .9rem; }
+.actions { display: flex; gap: 14px; align-items: center; }
+
+/* pantry suggestions */
+.card .soon { color: var(--danger); }
+/* Ratings / taste */
+.small { font-size: .8rem; }
+.stars { display: flex; align-items: center; gap: 2px; margin: 6px 0 4px; }
+.stars .star { background: none; color: var(--line); padding: 0 2px; font-size: 1.5rem; line-height: 1; }
+.stars .star.on { color: #e0a526; }
+.stars:hover .star { color: #e0a526; }
+.stars .star:hover ~ .star { color: var(--line); }
+.stars .muted { margin-left: 8px; }
+.taste-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-top: 14px; }
+.taste-list { list-style: none; padding: 0; margin: 0; }
+.taste-list li { display: grid; grid-template-columns: 1fr 90px; gap: 10px; align-items: center;
+                 padding: 6px 0; border-bottom: 1px solid var(--line); }
+.bar { height: 8px; border-radius: 4px; background: var(--line); position: relative; overflow: hidden; }
+.bar::after { content: ""; position: absolute; inset: 0 auto 0 0; width: var(--w); border-radius: 4px; }
+.bar.like::after { background: var(--accent); }
+.bar.dislike::after { background: var(--danger); }
+.spaced { margin-top: 28px; }
+.rated { list-style: none; padding: 0; columns: 2; }
+.rated li { display: flex; justify-content: space-between; gap: 10px; padding: 4px 0; break-inside: avoid; }
+.stars-static { color: #e0a526; white-space: nowrap; }
+@media (max-width: 700px) { .taste-cols { grid-template-columns: 1fr; } .rated { columns: 1; } }

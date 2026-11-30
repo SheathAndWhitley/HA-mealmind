@@ -7,7 +7,9 @@ CREATE TABLE recipe_meta (
     cooktime_minutes INT NOT NULL,
     continent VARCHAR(100),
     source VARCHAR(255),
-    source_url VARCHAR(255) NOT NULL UNIQUE,
+    source_url VARCHAR(255) NOT NULL UNIQUE,  -- 'variant://<uuid>' for versions made in the web UI
+    parent_id INT REFERENCES recipe_meta(recipe_id) ON DELETE SET NULL,  -- set on versions: the original
+    version_name VARCHAR(60),                                            -- e.g. 'veggie'
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );

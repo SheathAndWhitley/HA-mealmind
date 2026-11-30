@@ -31,7 +31,9 @@ Background (read when relevant): `docs/VISION.md`, `docs/IDEA.md`, `docs/DEVLOG.
   this repo is MIT, so **never copy code from Mealie** into this repo.
 - Web UI: Flask + Jinja templates, served by `waitress`. Plain CSS, no JS framework or build step.
 - SQLite via raw `sqlite3`, no ORM.
-- Ollama model (bot only): `hf.co/mistralai/Ministral-3-8B-Instruct-2512-GGUF:Q4_K_M`, CPU, slow.
+- LLM (bot only) via `backend/src/llm.py`, chosen by `LLM_BACKEND`: Ollama (default,
+  `hf.co/mistralai/Ministral-3-8B-Instruct-2512-GGUF:Q4_K_M`, CPU, slow) or Claude Code headless
+  (`claude`, or `claude_bridge` from Docker), with Ollama as fallback. See `docs/CLAUDE_CODE.md`.
 
 ## Commands
 Run everything from the **repo root** (paths are cwd-relative).
@@ -62,6 +64,12 @@ python -m py_compile backend/src/bot/*.py backend/src/*.py   # quick syntax chec
   keyed by `(chat_id, user_id)`.
 - `backend/src/bot/recipe_picker.py` — DB queries, profile lookup, hard-rule ingredient filter,
   LLM fit check, recipe HTML formatting.
+- `backend/src/llm.py` — `complete_json(prompt)`: one place for LLM calls (Ollama / Claude Code /
+  host bridge, plus fallback). New LLM features should go through it.
+- `tools/claude_bridge.py` (+ `claude-bridge.service`) — stdlib HTTP bridge on the host so the
+  containers can use the host's Claude Code login. Listens on 127.0.0.1:8765.
+- `backend/src/mcp_server.py` — stdlib MCP server (stdio) so Claude Code can search recipes, read
+  the pantry, get cook-now / tonight suggestions and rate meals. Run via `docker exec -i mealmind-web`.
 - `backend/src/web/` — web UI (`app.py`, `templates/`, `static/style.css`): browse/search
   recipes, view one, add by URL (reuses the scraper), by uploading a .txt/.md file of URLs
   (background import with a progress page, one import at a time, state kept in memory),
@@ -85,7 +93,8 @@ python -m py_compile backend/src/bot/*.py backend/src/*.py   # quick syntax chec
 - **The bot must not crash** on bad input, missing Ollama or empty results.
 - Telegram uses `parse_mode="HTML"`: `html.escape()` any DB/user text in messages.
 - Parameterised SQL (`?`) only. Lowercase tag names, categories and continents.
-- Local-first: no cloud AI APIs or external services where a local option works.
+- Local-first: no cloud AI APIs or external services where a local option works. Claude Code is
+  opt-in (`LLM_BACKEND`), Ollama stays the default and the fallback.
 - Pin new dependencies in `requirements.txt`.
 - After a meaningful change, append a short dated entry (`DD.MM.YY`) to `docs/DEVLOG.md`.
 

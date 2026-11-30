@@ -1,0 +1,12 @@
+{# Star rating for one recipe. Needs `recipe_id`. #}
+{% set mine = my_rating(recipe_id) %}
+<form class="stars" method="post" action="{{ url_for('taste.rate', recipe_id=recipe_id) }}"
+      title="Rating as {{ dict(raters)[rater] }}">
+  <input type="hidden" name="next" value="{{ request.full_path }}">
+  {% for n in range(1, 6) %}
+  <button type="submit" name="stars" value="{{ n }}" class="star {{ 'on' if mine and n <= mine }}"
+          aria-label="{{ n }} star{{ 's' if n > 1 }}">★</button>
+  {% endfor %}
+  <span class="muted small">{% if mine %}your rating{% else %}rate it{% endif %}
+    · <a href="{{ url_for('taste.taste_page') }}">{{ dict(raters)[rater] }}</a></span>
+</form>

@@ -24,4 +24,5 @@ services:
       WEB_PORT: ${WEB_PORT:-8099}
       WEB_SECRET_KEY: ${WEB_SECRET_KEY:-}
     volumes:
+      - ./users:/app/users:ro       # "rating as" picker on the For you page
       - ./backend/src/db:/app/backend/src/db

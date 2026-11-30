@@ -23,12 +23,13 @@
   {% for r in recipes %}
   <a class="card" href="{{ url_for('recipe', recipe_id=r.recipe_id) }}">
     {% if r.image_url %}<img class="thumb" src="{{ r.image_url }}" alt="" loading="lazy" referrerpolicy="no-referrer">{% endif %}
-    <h2>{{ r.title|cap }}</h2>
+    <h2>{{ r.title|cap }}{% if r.version_name %} <span class="version-tag">{{ r.version_name }}</span>{% endif %}</h2>
     {% if r.description %}<p class="desc">{{ r.description }}</p>{% endif %}
     <p class="meta">
       ⏱ {{ r.preptime_minutes + r.cooktime_minutes }} min
       {% if r.servings %} · 🍽 {{ r.servings }}{% endif %}
       {% if r.continent %} · {{ r.continent|cap }}{% endif %}
+      {% if r.n_versions %} · {{ r.n_versions }} version{{ 's' if r.n_versions > 1 }}{% endif %}
     </p>
     {% if r.tags %}
     <div class="chips small">

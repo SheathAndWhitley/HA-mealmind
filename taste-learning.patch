@@ -1,0 +1,779 @@
+diff --git a/backend/src/bot/bot.py b/backend/src/bot/bot.py
+index de6f1d9..22f50c2 100644
+--- a/backend/src/bot/bot.py
++++ b/backend/src/bot/bot.py
+@@ -2,7 +2,8 @@ import os
+ import logging
+ from dotenv import load_dotenv
+ import telebot
+-from recipe_picker import (get_recipe_html, random_dinners, bot_options_message,load_user_profile, personal_dinners)
++from recipe_picker import (get_recipe_html, random_dinners, bot_options_message,load_user_profile, personal_dinners,
++                           init_ratings, rate_recipe, taste_summary_html)
+ 
+ offered_options = {}  
+ seen_options = {}     
+@@ -21,12 +22,12 @@ def build_dinner_options(chat_id, user_id, reroll=False):
+     """Pick new dinners, remember them for this chat, return (text, keyboard)."""
+     key = (chat_id, user_id)
+     profile = load_user_profile(user_id)
++    seen = seen_options.get(key, set()) if reroll else set()
+     if profile is None:
+-        dinners = random_dinners()
++        dinners = random_dinners(user_id, exclude_ids=seen)
+     else:
+-        seen = seen_options.get(key, set()) if reroll else set()
+         dinners = personal_dinners(profile, exclude_ids=seen)
+-        seen_options[key] = seen | {r["recipe_id"] for r in dinners}
++    seen_options[key] = seen | {r["recipe_id"] for r in dinners}
+ 
+     db_recipe_index, message = bot_options_message(dinners)
+     offered_options[key] = db_recipe_index
+@@ -57,6 +58,8 @@ def help(message):
+         "/help - Show this help message.\n"
+         "/dinner - Get a dinner suggestion.\n"
+         "/pick - Pick one of the dinner options.\n"
++        "/taste - What I've learned from your ratings.\n"
++        "Rate a recipe with the stars under it; suggestions adapt to your ratings.\n"
+     )
+     bot.send_message(chat_id=message.chat.id, text=help_message)
+ 
+@@ -106,7 +109,45 @@ def on_recipe(call):
+     recipe_id = int(call.data)
+     formatted_recipe = get_recipe_html(recipe_id)  # html formatted recipe from the db
+     # TODO: Return engineering recipe for the selected recipe_id
+-    bot.send_message(call.message.chat.id, formatted_recipe)
++    if formatted_recipe is None:
++        bot.send_message(call.message.chat.id, "That recipe no longer exists.")
++        return
++    bot.send_message(call.message.chat.id, formatted_recipe, reply_markup=rating_keyboard(recipe_id))
++
++
++def rating_keyboard(recipe_id, chosen=None):
++    kb = telebot.types.InlineKeyboardMarkup(row_width=5)
++    kb.add(*[
++        telebot.types.InlineKeyboardButton(
++            ("★" if chosen and n <= chosen else "☆") + str(n), callback_data=f"rate:{recipe_id}:{n}")
++        for n in range(1, 6)
++    ])
++    return kb
++
++
++@bot.callback_query_handler(func=lambda call: call.data.startswith("rate:"))
++def on_rate(call):
++    try:
++        _, recipe_id, stars = call.data.split(":")
++        recipe_id, stars = int(recipe_id), int(stars)
++    except ValueError:
++        bot.answer_callback_query(call.id)
++        return
++    if not rate_recipe(recipe_id, stars, call.from_user.id):
++        bot.answer_callback_query(call.id, "Couldn't save that rating.")
++        return
++    bot.answer_callback_query(call.id, f"Saved {stars}★, thanks! Suggestions will adapt.")
++    try:
++        bot.edit_message_reply_markup(call.message.chat.id, call.message.message_id,
++                                      reply_markup=rating_keyboard(recipe_id, stars))
++    except telebot.apihelper.ApiTelegramException:
++        pass  # same stars tapped twice: "message is not modified"
++
++
++@bot.message_handler(commands=["taste"])
++def taste(message):
++    bot.send_message(message.chat.id, taste_summary_html(message.from_user.id))
+ 
+ 
++init_ratings()
+ bot.polling()
+\ No newline at end of file
+diff --git a/backend/src/bot/recipe_picker.py b/backend/src/bot/recipe_picker.py
+index ff002d7..a096b1b 100644
+--- a/backend/src/bot/recipe_picker.py
++++ b/backend/src/bot/recipe_picker.py
+@@ -3,11 +3,17 @@ import re
+ import sqlite3
+ import html
+ import logging
++import sys
+ from datetime import date
+ from pathlib import Path
+ 
+ import ollama
+ 
++# ratings.py / ranking.py live one folder up (backend/src)
++sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
++import ranking  # noqa: E402
++import ratings  # noqa: E402
++
+ DB_PATH = "backend/src/db/recipes.db"
+ USERS_DIR = Path("users")
+ MODEL = "hf.co/mistralai/Ministral-3-8B-Instruct-2512-GGUF:Q4_K_M"
+@@ -21,25 +27,52 @@ MEAT_WORDS = ["chicken", "beef", "pork", "bacon", "ham", "lamb", "turkey", "saus
+ # Banned for vegetarians unless the ingredient says "vegetable".
+ STOCK_WORDS = ["stock", "broth", "bouillon"]
+ 
+-def random_dinners():
++def random_dinners(user_id=None, exclude_ids=(), want=3):
++    """Dinners for someone without a profile: no filtering, ranked by taste (random if no ratings)."""
+     conn = sqlite3.connect(DB_PATH)
+-    conn.row_factory = sqlite3.Row # each row acts as a dict, not needing index
+-    cursor = conn.cursor()
++    try:
++        return ranking.suggest(conn, user_id, n=want, exclude_ids=exclude_ids)
++    finally:
++        conn.close()
++
++
++def init_ratings():
++    conn = sqlite3.connect(DB_PATH)
++    try:
++        ratings.ensure_schema(conn)
++    finally:
++        conn.close()
+ 
+-    query = """SELECT recipe_id, title, description, preptime_minutes, cooktime_minutes, continent 
+-                FROM recipe_meta ORDER BY RANDOM() LIMIT 3 
+-                """
+ 
+-    cursor.execute(query)
+-    recipes = cursor.fetchall()
++def rate_recipe(recipe_id, stars, user_id):
++    """Store a rating from Telegram. Returns False for an unknown recipe or bad value."""
++    conn = sqlite3.connect(DB_PATH)
++    try:
++        ratings.add_rating(conn, recipe_id, stars, user=user_id, source="telegram")
++        return True
++    except ValueError:
++        return False
++    finally:
++        conn.close()
++
++
++def taste_summary_html(user_id):
++    conn = sqlite3.connect(DB_PATH)
++    try:
++        likes, dislikes = ratings.top_features(conn, user_id)
++        count = len(ratings.rated_recipes(conn, user_id))
++    finally:
++        conn.close()
++    if not count:
++        return "You haven't rated anything yet. Open a recipe with /pick and tap the stars."
+ 
+-    dict_recipes = []
+-    for row in recipes:
+-        dict_recipes.append(dict(row))
++    def lines(items):
++        return "\n".join(f"• {html.escape(name)} <i>({group})</i>" for group, name, _ in items) or "• nothing yet"
+ 
+-    conn.close()
++    return (f"Based on your <b>{count}</b> rated recipes:\n\n"
++            f"<b>You seem to like</b>\n{lines(likes)}\n\n"
++            f"<b>Less keen on</b>\n{lines(dislikes)}")
+ 
+-    return dict_recipes
+ 
+ def load_user_profile(telegram_id):
+     for path in USERS_DIR.glob("*.json"):
+@@ -182,14 +215,15 @@ def personal_dinners(profile, exclude_ids = (), want = 3):
+             """SELECT recipe_id, title, description, preptime_minutes, cooktime_minutes, continent
+                FROM recipe_meta
+                WHERE preptime_minutes IS NOT NULL AND cooktime_minutes IS NOT NULL
+-               AND preptime_minutes + cooktime_minutes <= ?
+-               ORDER BY RANDOM()""",
++               AND preptime_minutes + cooktime_minutes <= ?""",
+             (max_minutes,),
+         ).fetchall()
++        # Best taste/pantry match first (with some randomness), so the capped LLM checks
++        # are spent on the most promising recipes.
++        candidates = ranking.rank(conn, profile.get("user_id"), [dict(r) for r in rows])
+ 
+         llm_checks = 0
+-        for row in rows:
+-            recipe = dict(row)
++        for recipe in candidates:
+             if recipe["recipe_id"] in exclude_ids:
+                 continue
+ 
+diff --git a/backend/src/ranking.py b/backend/src/ranking.py
+new file mode 100644
+index 0000000..f3a3ad8
+--- /dev/null
++++ b/backend/src/ranking.py
+@@ -0,0 +1,78 @@
++"""Combine recipe scorers (taste, pantry, ...) into one ranking.
++
++A scorer is fn(conn, user, recipe_ids) -> {recipe_id: score}, scores roughly -1..1 and
++0 = no opinion; ids it leaves out count as 0. Add one with register() or by extending SCORERS.
++Hard rules (diet, allergies, time limits) are NOT a scorer's job: filter before ranking.
++"""
++
++import logging
++import random
++import sqlite3
++
++import ratings
++
++# (name, weight, fn)
++SCORERS = [
++    ("taste", 1.0, ratings.taste_scores),
++]
++
++try:  # pantry-aware ranking (pantry_score.py, scores 0..1); optional until it's merged
++    import pantry_score
++    SCORERS.append(("pantry", 1.0, pantry_score.ranking_scores))
++except ImportError:
++    pass
++
++# Std-dev of the random noise added to each total, so suggestions vary and new recipes get
++# a chance. With no ratings every score is 0 and ranking is simply random (old behaviour).
++EXPLORE = 0.25
++
++
++def register(name: str, weight: float, fn) -> None:
++    """Add or replace a scorer."""
++    SCORERS[:] = [s for s in SCORERS if s[0] != name] + [(name, weight, fn)]
++
++
++def combined_scores(conn: sqlite3.Connection, user, recipe_ids) -> dict[int, dict]:
++    """{recipe_id: {"score": total, "<scorer>": score, ...}}. A failing scorer counts as 0."""
++    recipe_ids = list(recipe_ids)
++    out = {rid: {"score": 0.0} for rid in recipe_ids}
++    for name, weight, fn in SCORERS:
++        try:
++            scores = fn(conn, user, recipe_ids) or {}
++        except Exception:
++            logging.exception("scorer %s failed", name)
++            scores = {}
++        for rid in recipe_ids:
++            s = float(scores.get(rid, 0.0))
++            out[rid][name] = s
++            out[rid]["score"] += weight * s
++    return out
++
++
++def rank(conn: sqlite3.Connection, user, recipes: list[dict], explore: float = EXPLORE) -> list[dict]:
++    """Return copies of `recipes` (dicts with recipe_id) best first, each with "score" added."""
++    scores = combined_scores(conn, user, [r["recipe_id"] for r in recipes])
++    ranked = []
++    for r in recipes:
++        r = {**r, **scores[r["recipe_id"]]}
++        r["_key"] = r["score"] + (random.gauss(0, explore) if explore else 0)
++        ranked.append(r)
++    ranked.sort(key=lambda r: r["_key"], reverse=True)
++    for r in ranked:
++        del r["_key"]
++    return ranked
++
++
++def suggest(conn: sqlite3.Connection, user=None, n: int = 3, exclude_ids=(),
++            candidates=None, explore: float = EXPLORE) -> list[dict]:
++    """Top n recipes for `user`. `candidates`: optional recipe_ids to choose from."""
++    conn_rows = conn.execute("SELECT * FROM recipe_meta")  # works before/after column migrations
++    cols = [d[0] for d in conn_rows.description]
++    keep = ("recipe_id", "title", "description", "preptime_minutes", "cooktime_minutes",
++            "continent", "image_url")
++    rows = [{k: v for k, v in zip(cols, row) if k in keep} for row in conn_rows]
++    allowed = set(candidates) if candidates is not None else None
++    exclude = set(exclude_ids)
++    recipes = [r for r in rows
++               if r["recipe_id"] not in exclude and (allowed is None or r["recipe_id"] in allowed)]
++    return rank(conn, user, recipes, explore)[:n]
+diff --git a/backend/src/ratings.py b/backend/src/ratings.py
+new file mode 100644
+index 0000000..42313ef
+--- /dev/null
++++ b/backend/src/ratings.py
+@@ -0,0 +1,200 @@
++"""Recipe ratings and taste learning.
++
++Ratings are 1-5 stars per (recipe, user). Every rating is kept as a row (history); taste uses only
++the latest rating per (recipe, user). `user` is a free string: the bot uses the Telegram user_id,
++the web UI uses whichever profile you picked (same id, so both feed the same taste), and anything
++without a person is stored as "household".
++
++Taste model (no ML deps, ~150 recipes is tiny):
++  1. Each recipe has features: its tags (except equipment), its region (continent) and its distinctive ingredients
++     (ingredients used by more than COMMON_INGREDIENT_SHARE of all recipes, like salt or oil,
++     say nothing about taste and are skipped).
++  2. A rating becomes a value v = (stars - 3) / 2 in -1..1, faded by age (half-life
++     HALF_LIFE_DAYS). Each feature's weight is the shrunk mean of the values of recipes that
++     have it: sum(v) / (PRIOR + count), so one 5-star rating doesn't make "cumin" a top like.
++  3. A recipe's taste score is a weighted mean of its feature weights per group, blended with
++     its own rating if it has one. Scores are roughly -1..1; 0 means "no opinion yet".
++"""
++
++import sqlite3
++from collections import defaultdict
++from datetime import datetime, timezone
++
++HOUSEHOLD = "household"
++HALF_LIFE_DAYS = 180
++PRIOR = 1.5                     # pseudo-count pulling feature weights towards 0
++COMMON_INGREDIENT_SHARE = 0.25  # ingredients in more recipes than this are ignored
++HOUSEHOLD_WEIGHT = 0.5          # how much household ratings count for a specific person
++OWN_RATING_WEIGHT = 0.6         # blend of a recipe's own rating vs. its features
++GROUP_WEIGHTS = {"tag": 0.4, "region": 0.25, "ing": 0.35}
++
++
++def ensure_schema(conn: sqlite3.Connection) -> None:
++    conn.executescript('''
++        CREATE TABLE IF NOT EXISTS recipe_ratings (
++            rating_id INTEGER PRIMARY KEY AUTOINCREMENT,
++            recipe_id INTEGER NOT NULL REFERENCES recipe_meta(recipe_id) ON DELETE CASCADE,
++            user_key TEXT NOT NULL,
++            stars INTEGER NOT NULL CHECK (stars BETWEEN 1 AND 5),
++            comment TEXT,
++            source TEXT,                      -- telegram | web | ha | ...
++            rated_at DATETIME DEFAULT CURRENT_TIMESTAMP
++        );
++        CREATE INDEX IF NOT EXISTS idx_ratings_user ON recipe_ratings(user_key, recipe_id);
++    ''')
++
++
++def user_key(user) -> str:
++    user = str(user).strip() if user is not None else ""
++    return user or HOUSEHOLD
++
++
++def add_rating(conn: sqlite3.Connection, recipe_id: int, rating: int, user=None,
++               comment: str | None = None, source: str | None = None) -> int:
++    """Store a 1-5 star rating and return its id. Raises ValueError for bad input."""
++    if isinstance(rating, bool) or not isinstance(rating, int) or not 1 <= rating <= 5:
++        raise ValueError("rating must be an integer from 1 to 5")
++    if conn.execute("SELECT 1 FROM recipe_meta WHERE recipe_id = ?", (recipe_id,)).fetchone() is None:
++        raise ValueError(f"unknown recipe {recipe_id}")
++    comment = (comment or "").strip()[:1000] or None
++    with conn:
++        cur = conn.execute(
++            "INSERT INTO recipe_ratings (recipe_id, user_key, stars, comment, source) VALUES (?, ?, ?, ?, ?)",
++            (recipe_id, user_key(user), rating, comment, source))
++    return cur.lastrowid
++
++
++def latest_rating(conn: sqlite3.Connection, recipe_id: int, user=None) -> int | None:
++    row = conn.execute(
++        """SELECT stars FROM recipe_ratings WHERE recipe_id = ? AND user_key = ?
++           ORDER BY rating_id DESC LIMIT 1""", (recipe_id, user_key(user))).fetchone()
++    return row[0] if row else None
++
++
++def rated_recipes(conn: sqlite3.Connection, user=None) -> list[dict]:
++    """Latest rating per recipe for this user, newest first."""
++    rows = conn.execute(
++        """SELECT r.recipe_id, m.title, r.stars, r.rated_at FROM recipe_ratings r
++           JOIN recipe_meta m ON m.recipe_id = r.recipe_id
++           WHERE r.rating_id IN (SELECT max(rating_id) FROM recipe_ratings
++                                 WHERE user_key = ? GROUP BY recipe_id)
++           ORDER BY r.rating_id DESC""", (user_key(user),)).fetchall()
++    return [dict(zip(("recipe_id", "title", "stars", "rated_at"), r)) for r in rows]
++
++
++# --------------------------------------------------------------------------- #
++# Taste
++# --------------------------------------------------------------------------- #
++
++def _age_factor(rated_at: str | None, now: datetime) -> float:
++    try:
++        then = datetime.fromisoformat(rated_at).replace(tzinfo=timezone.utc)
++    except (TypeError, ValueError):
++        return 1.0
++    days = max((now - then).total_seconds() / 86400, 0)
++    return 0.5 ** (days / HALF_LIFE_DAYS)
++
++
++def _rating_values(conn: sqlite3.Connection, user=None) -> dict[int, tuple[float, float]]:
++    """{recipe_id: (value -1..1, weight)} from the latest rating per (recipe, user).
++
++    For a person: their own ratings (weight 1) plus household ratings (HOUSEHOLD_WEIGHT).
++    For the household: everyone's ratings, averaged per recipe.
++    """
++    key = user_key(user)
++    rows = conn.execute(
++        """SELECT recipe_id, user_key, stars, rated_at FROM recipe_ratings
++           WHERE rating_id IN (SELECT max(rating_id) FROM recipe_ratings
++                               GROUP BY recipe_id, user_key)""").fetchall()
++    now = datetime.now(timezone.utc)
++    acc = defaultdict(lambda: [0.0, 0.0])  # recipe_id -> [sum(v*w), sum(w)]
++    for recipe_id, who, stars, rated_at in rows:
++        if key == HOUSEHOLD:
++            w = 1.0
++        elif who == key:
++            w = 1.0
++        elif who == HOUSEHOLD:
++            w = HOUSEHOLD_WEIGHT
++        else:
++            continue
++        w *= _age_factor(rated_at, now)
++        acc[recipe_id][0] += (stars - 3) / 2 * w
++        acc[recipe_id][1] += w
++    return {rid: (s / w, w) for rid, (s, w) in acc.items() if w > 0}
++
++
++def recipe_features(conn: sqlite3.Connection) -> dict[int, set[str]]:
++    """{recipe_id: {"tag:vegetarian", "region:asia", "ing:chickpea", ...}} for every recipe."""
++    feats = defaultdict(set)
++    total = conn.execute("SELECT count(*) FROM recipe_meta").fetchone()[0] or 1
++    for rid, continent in conn.execute("SELECT recipe_id, continent FROM recipe_meta"):
++        feats[rid]  # every recipe gets an entry, even without features
++        if continent:
++            feats[rid].add(f"region:{continent.lower()}")
++    for rid, name in conn.execute(
++            """SELECT rt.recipe_id, t.name FROM recipe_tags rt JOIN tags t ON t.tag_id = rt.tag_id
++               WHERE coalesce(t.category, '') NOT IN ('equipment')"""):  # pans and forks aren't taste
++        feats[rid].add(f"tag:{name.lower()}")
++    common = {r[0] for r in conn.execute(
++        """SELECT ingredient_id FROM recipe_ingredients GROUP BY ingredient_id
++           HAVING count(DISTINCT recipe_id) > ?""", (total * COMMON_INGREDIENT_SHARE,))}
++    for rid, iid, name in conn.execute(
++            """SELECT DISTINCT ri.recipe_id, i.ingredient_id, i.name FROM recipe_ingredients ri
++               JOIN ingredients i ON i.ingredient_id = ri.ingredient_id"""):
++        if iid not in common:
++            feats[rid].add(f"ing:{name.lower()}")
++    return dict(feats)
++
++
++def taste_profile(conn: sqlite3.Connection, user=None, features=None) -> dict[str, float]:
++    """{feature: weight -1..1}. Empty when the user hasn't rated anything."""
++    values = _rating_values(conn, user)
++    if not values:
++        return {}
++    features = features if features is not None else recipe_features(conn)
++    sums = defaultdict(float)
++    counts = defaultdict(float)
++    for rid, (v, w) in values.items():
++        for f in features.get(rid, ()):
++            sums[f] += v * w
++            counts[f] += w
++    return {f: sums[f] / (PRIOR + counts[f]) for f in sums}
++
++
++def taste_scores(conn: sqlite3.Connection, user=None, recipe_ids=None) -> dict[int, float]:
++    """{recipe_id: score ~-1..1} for the given recipes (all when None). Scorer for ranking.py."""
++    values = _rating_values(conn, user)
++    if not values:
++        return {}
++    features = recipe_features(conn)
++    profile = taste_profile(conn, user, features)
++    ids = features.keys() if recipe_ids is None else recipe_ids
++    scores = {}
++    for rid in ids:
++        by_group = defaultdict(list)
++        for f in features.get(rid, ()):
++            if f in profile:
++                by_group[f.split(":", 1)[0]].append(profile[f])
++        total = weight = 0.0
++        for group, ws in by_group.items():
++            total += GROUP_WEIGHTS.get(group, 0.2) * sum(ws) / len(ws)
++            weight += GROUP_WEIGHTS.get(group, 0.2)
++        score = total / weight if weight else 0.0
++        if rid in values:  # the recipe's own rating says the most
++            own = values[rid][0]
++            score = OWN_RATING_WEIGHT * own + (1 - OWN_RATING_WEIGHT) * score
++        scores[rid] = max(-1.0, min(1.0, score))
++    return scores
++
++
++def top_features(conn: sqlite3.Connection, user=None, n: int = 5) -> tuple[list, list]:
++    """(likes, dislikes): lists of (group, name, weight), strongest first, for display."""
++    profile = taste_profile(conn, user)
++    ranked = sorted(profile.items(), key=lambda kv: kv[1], reverse=True)
++
++    def fmt(items):
++        return [(f.split(":", 1)[0], f.split(":", 1)[1], round(w, 2)) for f, w in items]
++
++    likes = fmt([kv for kv in ranked if kv[1] > 0.05][:n])
++    dislikes = fmt([kv for kv in reversed(ranked) if kv[1] < -0.05][:n])
++    return likes, dislikes
+diff --git a/backend/src/web/app.py b/backend/src/web/app.py
+index 1e5ce3a..cce04fd 100644
+--- a/backend/src/web/app.py
++++ b/backend/src/web/app.py
+@@ -24,6 +24,7 @@ import recipe_scraper  # noqa: E402
+ 
+ import engineering  # noqa: E402  (same folder as this file)
+ import pantry  # noqa: E402
++import taste  # noqa: E402  (ratings + taste pages)
+ 
+ DB_PATH = recipe_scraper.DB_PATH
+ MAX_URLS_PER_SUBMIT = 10
+@@ -45,6 +46,7 @@ def _prepare_db() -> None:
+     try:
+         recipe_scraper.ensure_schema(conn)
+         pantry.ensure_schema(conn)  # after the recipe tables: pantry_items references ingredients
++        taste.ensure_schema(conn)
+     finally:
+         conn.close()
+     _db_ready = True
+@@ -60,6 +62,8 @@ def get_db() -> sqlite3.Connection:
+ 
+ pantry.get_db = get_db
+ app.register_blueprint(pantry.bp)
++taste.get_db = get_db
++app.register_blueprint(taste.bp)
+ 
+ 
+ @app.template_filter("amount")
+diff --git a/backend/src/web/static/style.css b/backend/src/web/static/style.css
+index 6b334ec..48eea84 100644
+--- a/backend/src/web/static/style.css
++++ b/backend/src/web/static/style.css
+@@ -156,3 +156,25 @@ body.full main { max-width: none; padding: 0; flex: 1; min-height: 0; width: 100
+                     border-bottom: 1px solid var(--line); cursor: pointer; }
+ .cupboard-list li:hover { color: var(--accent); }
+ .form-error { color: var(--danger); font-size: .85rem; margin: 0; }
++
++/* Ratings / taste */
++.small { font-size: .8rem; }
++.stars { display: flex; align-items: center; gap: 2px; margin: 6px 0 4px; }
++.stars .star { background: none; color: var(--line); padding: 0 2px; font-size: 1.5rem; line-height: 1; }
++.stars .star.on { color: #e0a526; }
++.stars:hover .star { color: #e0a526; }
++.stars .star:hover ~ .star { color: var(--line); }
++.stars .muted { margin-left: 8px; }
++.taste-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-top: 14px; }
++.taste-list { list-style: none; padding: 0; margin: 0; }
++.taste-list li { display: grid; grid-template-columns: 1fr 90px; gap: 10px; align-items: center;
++                 padding: 6px 0; border-bottom: 1px solid var(--line); }
++.bar { height: 8px; border-radius: 4px; background: var(--line); position: relative; overflow: hidden; }
++.bar::after { content: ""; position: absolute; inset: 0 auto 0 0; width: var(--w); border-radius: 4px; }
++.bar.like::after { background: var(--accent); }
++.bar.dislike::after { background: var(--danger); }
++.spaced { margin-top: 28px; }
++.rated { list-style: none; padding: 0; columns: 2; }
++.rated li { display: flex; justify-content: space-between; gap: 10px; padding: 4px 0; break-inside: avoid; }
++.stars-static { color: #e0a526; white-space: nowrap; }
++@media (max-width: 700px) { .taste-cols { grid-template-columns: 1fr; } .rated { columns: 1; } }
+diff --git a/backend/src/web/taste.py b/backend/src/web/taste.py
+new file mode 100644
+index 0000000..6d31581
+--- /dev/null
++++ b/backend/src/web/taste.py
+@@ -0,0 +1,86 @@
++"""Web side of ratings/taste: star ratings on recipe pages, "who's rating" picker, /taste page.
++
++Logic lives in backend/src/ratings.py and ranking.py (shared with the bot). The web UI has no
++login, so you pick who you are from users/*.json (cookie `rater`); the key is the profile's
++Telegram user_id, so web and bot ratings feed the same taste. Default: "household".
++"""
++
++import json
++from pathlib import Path
++
++from flask import Blueprint, abort, flash, make_response, redirect, render_template, request, url_for
++
++import ranking
++import ratings
++
++bp = Blueprint("taste", __name__)
++
++# Set by app.py so this module doesn't import app (avoids a circular import).
++get_db = None
++
++USERS_DIR = Path("users")
++ensure_schema = ratings.ensure_schema
++
++
++def raters() -> list[tuple[str, str]]:
++    """[(key, label)]: household first, then every profile with a user_id."""
++    out = [(ratings.HOUSEHOLD, "Household")]
++    for path in sorted(USERS_DIR.glob("*.json")):
++        try:
++            profile = json.loads(path.read_text(encoding="utf-8"))
++        except (OSError, json.JSONDecodeError):
++            continue
++        if profile.get("user_id") is not None:
++            out.append((str(profile["user_id"]), str(profile.get("name") or path.stem).title()))
++    return out
++
++
++def current_rater() -> str:
++    key = request.cookies.get("rater", ratings.HOUSEHOLD)
++    return key if key in dict(raters()) else ratings.HOUSEHOLD
++
++
++@bp.app_context_processor
++def inject_rater():
++    def my_rating(recipe_id):
++        with get_db() as conn:
++            return ratings.latest_rating(conn, recipe_id, current_rater())
++    return {"rater": current_rater(), "raters": raters(), "my_rating": my_rating}
++
++
++def _back(default: str) -> str:
++    target = request.values.get("next") or default
++    return target if target.startswith("/") and not target.startswith("//") else default
++
++
++@bp.get("/rater")
++def set_rater():
++    response = make_response(redirect(_back(url_for("taste.taste_page"))))
++    key = request.args.get("u", "")
++    if key in dict(raters()):
++        response.set_cookie("rater", key, max_age=365 * 24 * 3600, samesite="Lax")
++    return response
++
++
++@bp.post("/recipe/<int:recipe_id>/rate")
++def rate(recipe_id: int):
++    try:
++        stars = int(request.form.get("stars", ""))
++        with get_db() as conn:
++            ratings.add_rating(conn, recipe_id, stars, user=current_rater(), source="web")
++    except ValueError:
++        abort(400)
++    flash(f"Rated {stars}★. Suggestions will take it into account.", "ok")
++    return redirect(_back(url_for("recipe", recipe_id=recipe_id)))
++
++
++@bp.get("/taste")
++def taste_page():
++    who = current_rater()
++    with get_db() as conn:
++        likes, dislikes = ratings.top_features(conn, who, n=8)
++        rated = ratings.rated_recipes(conn, who)
++        suggestions = ranking.suggest(conn, who, n=9, explore=0.1,
++                                      exclude_ids={r["recipe_id"] for r in rated})
++    return render_template("taste.html", likes=likes, dislikes=dislikes, rated=rated,
++                           suggestions=suggestions)
+diff --git a/backend/src/web/templates/_rating.html b/backend/src/web/templates/_rating.html
+new file mode 100644
+index 0000000..a87bbbb
+--- /dev/null
++++ b/backend/src/web/templates/_rating.html
+@@ -0,0 +1,12 @@
++{# Star rating for one recipe. Needs `recipe_id`. #}
++{% set mine = my_rating(recipe_id) %}
++<form class="stars" method="post" action="{{ url_for('taste.rate', recipe_id=recipe_id) }}"
++      title="Rating as {{ dict(raters)[rater] }}">
++  <input type="hidden" name="next" value="{{ request.full_path }}">
++  {% for n in range(1, 6) %}
++  <button type="submit" name="stars" value="{{ n }}" class="star {{ 'on' if mine and n <= mine }}"
++          aria-label="{{ n }} star{{ 's' if n > 1 }}">★</button>
++  {% endfor %}
++  <span class="muted small">{% if mine %}your rating{% else %}rate it{% endif %}
++    · <a href="{{ url_for('taste.taste_page') }}">{{ dict(raters)[rater] }}</a></span>
++</form>
+diff --git a/backend/src/web/templates/base.html b/backend/src/web/templates/base.html
+index 2eaa869..25af8fe 100644
+--- a/backend/src/web/templates/base.html
++++ b/backend/src/web/templates/base.html
+@@ -17,6 +17,7 @@
+       </div>
+       <a href="{{ url_for('index') }}">Recipes</a>
+       <a href="{{ url_for('pantry.pantry_page') }}">Pantry</a>
++      <a href="{{ url_for('taste.taste_page') }}">For you</a>
+       <a class="button" href="{{ url_for('add') }}">+ Add recipe</a>
+     </nav>
+   </header>
+diff --git a/backend/src/web/templates/recipe.html b/backend/src/web/templates/recipe.html
+index e226694..b3585a4 100644
+--- a/backend/src/web/templates/recipe.html
++++ b/backend/src/web/templates/recipe.html
+@@ -5,6 +5,7 @@
+ <article class="recipe">
+   {% if meta.image_url %}<img class="hero" src="{{ meta.image_url }}" alt="" referrerpolicy="no-referrer">{% endif %}
+   <h1>{{ meta.title|cap }}</h1>
++  {% with recipe_id = meta.recipe_id %}{% include "_rating.html" %}{% endwith %}
+   {% if meta.description %}<p class="lead">{{ meta.description }}</p>{% endif %}
+ 
+   <div class="facts">
+diff --git a/backend/src/web/templates/taste.html b/backend/src/web/templates/taste.html
+new file mode 100644
+index 0000000..e93986c
+--- /dev/null
++++ b/backend/src/web/templates/taste.html
+@@ -0,0 +1,64 @@
++{% extends "base.html" %}
++{% block title %}For you · MealMind{% endblock %}
++{% block content %}
++<h1>For you</h1>
++<div class="chips">
++  <span class="muted">Rating as:</span>
++  {% for key, label in raters %}
++  <a class="chip {{ 'active' if key == rater }}" href="{{ url_for('taste.set_rater', u=key, next=request.path) }}">{{ label }}</a>
++  {% endfor %}
++</div>
++
++{% if not rated %}
++<p class="empty">No ratings yet. Open a recipe and tap the stars; suggestions here and in the bot
++  adapt as you rate.</p>
++{% else %}
++<div class="taste-cols">
++  <section class="panel">
++    <h2>You seem to like</h2>
++    <ul class="taste-list">
++      {% for group, name, w in likes %}<li><span>{{ name|cap }} <span class="muted small">{{ group }}</span></span><span class="bar like" style="--w: {{ (w * 100)|round|int }}%"></span></li>
++      {% else %}<li class="muted">Nothing clear yet.</li>{% endfor %}
++    </ul>
++  </section>
++  <section class="panel">
++    <h2>Less keen on</h2>
++    <ul class="taste-list">
++      {% for group, name, w in dislikes %}<li><span>{{ name|cap }} <span class="muted small">{{ group }}</span></span><span class="bar dislike" style="--w: {{ (-w * 100)|round|int }}%"></span></li>
++      {% else %}<li class="muted">Nothing clear yet.</li>{% endfor %}
++    </ul>
++  </section>
++</div>
++{% endif %}
++
++<h2 class="spaced">Suggested next</h2>
++{% if suggestions %}
++<div class="grid">
++  {% for r in suggestions %}
++  <a class="card" href="{{ url_for('recipe', recipe_id=r.recipe_id) }}">
++    {% if r.image_url %}<img class="thumb" src="{{ r.image_url }}" alt="" loading="lazy" referrerpolicy="no-referrer">{% endif %}
++    <h2>{{ r.title|cap }}</h2>
++    {% if r.description %}<p class="desc">{{ r.description }}</p>{% endif %}
++    <p class="meta">
++      ⏱ {{ (r.preptime_minutes or 0) + (r.cooktime_minutes or 0) }} min
++      {% if r.continent %} · {{ r.continent|cap }}{% endif %}
++      {% if r.taste %} · taste {{ '%+.2f'|format(r.taste) }}{% endif %}
++      {% if r.pantry %} · pantry {{ '%.0f'|format(r.pantry * 100) }}%{% endif %}
++    </p>
++  </a>
++  {% endfor %}
++</div>
++{% else %}
++<p class="empty">You've rated every recipe. Add some more!</p>
++{% endif %}
++
++{% if rated %}
++<h2 class="spaced">Your ratings</h2>
++<ul class="rated">
++  {% for r in rated %}
++  <li><a href="{{ url_for('recipe', recipe_id=r.recipe_id) }}">{{ r.title|cap }}</a>
++      <span class="stars-static">{{ '★' * r.stars }}<span class="muted">{{ '★' * (5 - r.stars) }}</span></span></li>
++  {% endfor %}
++</ul>
++{% endif %}
++{% endblock %}
+diff --git a/docker-compose.yml b/docker-compose.yml
+index 7eb3f7a..56fec2e 100644
+--- a/docker-compose.yml
++++ b/docker-compose.yml
+@@ -24,4 +24,5 @@ services:
+       WEB_PORT: ${WEB_PORT:-8099}
+       WEB_SECRET_KEY: ${WEB_SECRET_KEY:-}
+     volumes:
++      - ./users:/app/users:ro       # "rating as" picker on the For you page
+       - ./backend/src/db:/app/backend/src/db
+diff --git a/docs/DEVLOG.md b/docs/DEVLOG.md
+index f4eacab..a0f461e 100644
+--- a/docs/DEVLOG.md
++++ b/docs/DEVLOG.md
+@@ -49,3 +49,16 @@
+ - Web UI: Normal/Engineering toggle in the top bar. Engineering view shows the recipe as a
+   "Cooking for Engineers" table (ingredients left, each step spanning what it combines),
+   built from the step graph, or from step sections/order when there is no graph.
++
++## 30.11.26
++
++### Done
++- Taste learning from ratings (`backend/src/ratings.py`, `backend/src/ranking.py`):
++  - New `recipe_ratings` table (1-5 stars, optional comment, history kept; latest per user counts).
++  - Taste = shrunk average of ratings per feature (tags except equipment, region, distinctive
++    ingredients), faded with a 180-day half-life. No ML deps.
++  - `ranking.py` combines pluggable scorers (taste now, pantry via `pantry_score.py` when present)
++    plus a little randomness. The bot ranks candidates before the capped LLM checks.
++- Bot: star buttons under each picked recipe, `/taste` shows learned likes/dislikes.
++- Web: stars on the recipe page, "For you" page (who's rating, likes/dislikes, suggestions,
++  your ratings). Web container now mounts `users/` read-only for the "rating as" picker.

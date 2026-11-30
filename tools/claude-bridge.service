@@ -1,0 +1,27 @@
+# systemd *user* service for tools/claude_bridge.py (runs as you, with your Claude Code login).
+#
+#   mkdir -p ~/.config/systemd/user
+#   cp tools/claude-bridge.service ~/.config/systemd/user/
+#   # edit WorkingDirectory / PATH below if your checkout or `claude` live elsewhere
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now claude-bridge
+#   sudo loginctl enable-linger $USER     # keep it running when you're logged out
+#   journalctl --user -u claude-bridge -f
+
+[Unit]
+Description=Mealmind -> Claude Code bridge
+After=network.target
+
+[Service]
+WorkingDirectory=/DATA/AppData/HA-mealmind
+# `claude` from the native installer lives in ~/.local/bin
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=CLAUDE_MODEL=haiku
+# Optional, must match the containers' .env:
+# EnvironmentFile=/DATA/AppData/HA-mealmind/.env
+ExecStart=/usr/bin/python3 tools/claude_bridge.py
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

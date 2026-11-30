@@ -1,0 +1,52 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to Mealmind",
+        "description": "Address of the Mealmind web backend on your home network (the same address as the recipe web UI).",
+        "data": {
+          "url": "Backend URL",
+          "user": "User (optional)"
+        },
+        "data_description": {
+          "url": "For example http://192.168.1.10:8099. Keep it on the LAN: the backend has no login.",
+          "user": "Whose taste to use for suggestions and ratings, e.g. your Telegram user id. Leave empty for the household."
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Could not reach Mealmind at that address.",
+      "invalid_url": "Enter an http:// or https:// URL."
+    },
+    "abort": {
+      "already_configured": "This Mealmind backend and user are already set up."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "tonight": {
+        "name": "Tonight's suggestion"
+      }
+    }
+  },
+  "services": {
+    "rate_meal": {
+      "name": "Rate meal",
+      "description": "Rate a recipe from 1 to 5 so Mealmind can learn your taste.",
+      "fields": {
+        "rating": {"name": "Rating", "description": "1 (didn't like it) to 5 (loved it)."},
+        "recipe_id": {"name": "Recipe ID", "description": "Recipe to rate. Defaults to tonight's suggestion."},
+        "comment": {"name": "Comment", "description": "Optional note, e.g. too spicy."},
+        "user": {"name": "User", "description": "Who is rating. Defaults to the user set for this entry."},
+        "config_entry_id": {"name": "Mealmind entry", "description": "Only needed if several Mealmind entries are set up."}
+      }
+    },
+    "reroll_suggestion": {
+      "name": "Reroll suggestion",
+      "description": "Replace tonight's suggestion with a different recipe.",
+      "fields": {
+        "config_entry_id": {"name": "Mealmind entry", "description": "Only needed if several Mealmind entries are set up."}
+      }
+    }
+  }
+}

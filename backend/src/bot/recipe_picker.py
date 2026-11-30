@@ -3,43 +3,75 @@ import re
 import sqlite3
 import html
 import logging
+import os
+import sys
 from datetime import date
 from pathlib import Path
 
-import ollama
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import llm  # noqa: E402  (backend/src/llm.py: Ollama or Claude Code, see LLM_BACKEND)
+import ranking  # noqa: E402
+import ratings  # noqa: E402
 
 DB_PATH = "backend/src/db/recipes.db"
 USERS_DIR = Path("users")
-MODEL = "hf.co/mistralai/Ministral-3-8B-Instruct-2512-GGUF:Q4_K_M"
 MAX_LLM_CHECKS = 15   # cap on LLM calls per request, to bound latency
 
 
 # Always banned for vegetarians.
 MEAT_WORDS = ["chicken", "beef", "pork", "bacon", "ham", "lamb", "turkey", "sausage",
               "salami", "prosciutto", "chorizo", "mince", "fish", "salmon", "tuna",
-              "cod", "shrimp", "prawn", "anchovy", "anchovie", "worcestershire", "gelatin"]
+              "cod", "shrimp", "prawn", "anchovy", "anchovie", "worcestershire", "gelatin",
+              "steak", "veal", "duck", "venison", "pancetta", "lard", "mutton"]
 # Banned for vegetarians unless the ingredient says "vegetable".
 STOCK_WORDS = ["stock", "broth", "bouillon"]
 
-def random_dinners():
+def random_dinners(user_id=None, exclude_ids=(), want=3):
+    """Dinners for someone without a profile: no filtering, ranked by taste (random if no ratings)."""
     conn = sqlite3.connect(DB_PATH)
-    conn.row_factory = sqlite3.Row # each row acts as a dict, not needing index
-    cursor = conn.cursor()
+    try:
+        return ranking.suggest(conn, user_id, n=want, exclude_ids=exclude_ids)
+    finally:
+        conn.close()
 
-    query = """SELECT recipe_id, title, description, preptime_minutes, cooktime_minutes, continent 
-                FROM recipe_meta ORDER BY RANDOM() LIMIT 3 
-                """
 
-    cursor.execute(query)
-    recipes = cursor.fetchall()
+def init_ratings():
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        ratings.ensure_schema(conn)
+    finally:
+        conn.close()
 
-    dict_recipes = []
-    for row in recipes:
-        dict_recipes.append(dict(row))
 
-    conn.close()
+def rate_recipe(recipe_id, stars, user_id):
+    """Store a rating from Telegram. Returns False for an unknown recipe or bad value."""
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        ratings.add_rating(conn, recipe_id, stars, user=user_id, source="telegram")
+        return True
+    except ValueError:
+        return False
+    finally:
+        conn.close()
 
-    return dict_recipes
+
+def taste_summary_html(user_id):
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        likes, dislikes = ratings.top_features(conn, user_id)
+        count = len(ratings.rated_recipes(conn, user_id))
+    finally:
+        conn.close()
+    if not count:
+        return "You haven't rated anything yet. Open a recipe with /pick and tap the stars."
+
+    def lines(items):
+        return "\n".join(f"• {html.escape(name)} <i>({group})</i>" for group, name, _ in items) or "• nothing yet"
+
+    return (f"Based on your <b>{count}</b> rated recipes:\n\n"
+            f"<b>You seem to like</b>\n{lines(likes)}\n\n"
+            f"<b>Less keen on</b>\n{lines(dislikes)}")
+
 
 def load_user_profile(telegram_id):
     for path in USERS_DIR.glob("*.json"):
@@ -97,14 +129,11 @@ def llm_fits(profile, recipe, ingredient_names, tag_names):
     )
 
     try:
-        response = ollama.chat(
-            model= MODEL,
-            format = "json",
-            messages = [{"role": "user", "content": prompt}],
-            options={"temperature": 0.1, "num_ctx": 4096},
+        verdict = llm.complete_json(
+            prompt,
+            ollama_options={"temperature": 0.1, "num_ctx": 4096},
             keep_alive="10m",  # stay loaded between checks, unlike the scraper's keep_alive=0
         )
-        verdict = json.loads(response.message.content)
         return verdict.get("fits") is True
     except Exception:
         logging.exception("LLM check failed for recipe %s", recipe["recipe_id"])
@@ -182,14 +211,15 @@ def personal_dinners(profile, exclude_ids = (), want = 3):
             """SELECT recipe_id, title, description, preptime_minutes, cooktime_minutes, continent
                FROM recipe_meta
                WHERE preptime_minutes IS NOT NULL AND cooktime_minutes IS NOT NULL
-               AND preptime_minutes + cooktime_minutes <= ?
-               ORDER BY RANDOM()""",
+               AND preptime_minutes + cooktime_minutes <= ?""",
             (max_minutes,),
         ).fetchall()
+        # Best taste/pantry match first (with some randomness), so the capped LLM checks
+        # are spent on the most promising recipes.
+        candidates = ranking.rank(conn, profile.get("user_id"), [dict(r) for r in rows])
 
         llm_checks = 0
-        for row in rows:
-            recipe = dict(row)
+        for recipe in candidates:
             if recipe["recipe_id"] in exclude_ids:
                 continue
 

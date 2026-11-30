@@ -70,3 +70,56 @@
 ### Open
 - Some measurements are guesses (marked GUESS in `pantry.py`): shelf counts, drawer heights,
   carcass depths, which half of 11 is the microwave. Photos as textures later.
+
+## 30.11.26
+
+### Done
+- Recipe editing and versions in the web UI (`web/editing.py`, `templates/edit.html`).
+  "Edit" on a recipe page edits it in place: ingredients and steps are one per line, `#` lines
+  start an ingredient group / step section. Steps and ingredients are only rewritten (and
+  re-parsed) when their text changed, so a title edit keeps the step graph and amounts.
+- "New version" duplicates a recipe (steps incl. step graph, ingredients, tags) under a name,
+  e.g. "veggie", then opens the copy in the editor. Versions show as chips on the recipe page.
+  The recipe list shows originals only (with a version count); search and tag filters show
+  versions too.
+- New columns `recipe_meta.parent_id` and `recipe_meta.version_name`, added by `_migrate()` on
+  start (nullable, existing rows untouched). Versions are flat (a copy of a version points at
+  the original) and get a `variant://<uuid>` source_url. Deleting an original promotes its
+  oldest version to be the new original.
+- Home Assistant integration skeleton in `custom_components/mealmind`: config flow (backend URL
+  + optional user), "Tonight's suggestion" sensor (title as state, recipe details as
+  attributes, image as entity picture), services `mealmind.rate_meal` (defaults to tonight's
+  recipe) and `mealmind.reroll_suggestion`. Local polling every 15 min, no cloud.
+- JSON API for it in `backend/src/web/api.py` (Flask blueprint under `/api`): health,
+  tonight's suggestion (stable per day and user, uses `ranking.suggest()` when present, else a
+  date-seeded pick), reroll, recipe summary, rate (stores via `ratings.add_rating()`, 501 until
+  that module exists). Tests: `pytest -c tests/ha/pytest.ini tests/ha`.
+
+### Open
+- The bot picks from all recipes, so versions can be suggested too.
+- Old rows have no `original_text`, so the editor rebuilds those lines from amount/unit/name.
+
+### Done (Claude Code)
+- `backend/src/llm.py`: one `complete_json()` for LLM calls. `LLM_BACKEND=ollama|claude|claude_bridge`,
+  `LLM_FALLBACK=ollama` by default. The bot's fit check uses it; Ollama is still the default.
+- `tools/claude_bridge.py` + `claude-bridge.service`: stdlib HTTP bridge on the host (127.0.0.1:8765)
+  so the containers can use the host's Claude Code login (`claude -p`, no tools, no MCP, no session).
+- `backend/src/mcp_server.py`: stdlib MCP server for Claude Code (search, recipe, pantry, cook now,
+  tonight's suggestion, rate). Runs via `docker exec -i mealmind-web`. Setup in `docs/CLAUDE_CODE.md`.
+- Vegetarian hard filter: added steak, veal, duck, venison, pancetta, lard, mutton ("lean fillet
+  steak" in the beef chow mein got through before).
+
+### Open
+- Fit checks run one `claude -p` per recipe; batching the 15 candidates into one call would be
+  much faster with Claude.
+
+### Done (taste learning)
+- Taste learning from ratings (`backend/src/ratings.py`, `backend/src/ranking.py`):
+  - New `recipe_ratings` table (1-5 stars, optional comment, history kept; latest per user counts).
+  - Taste = shrunk average of ratings per feature (tags except equipment, region, distinctive
+    ingredients), faded with a 180-day half-life. No ML deps.
+  - `ranking.py` combines pluggable scorers (taste now, pantry via `pantry_score.py` when present)
+    plus a little randomness. The bot ranks candidates before the capped LLM checks.
+- Bot: star buttons under each picked recipe, `/taste` shows learned likes/dislikes.
+- Web: stars on the recipe page, "For you" page (who's rating, likes/dislikes, suggestions,
+  your ratings). Web container now mounts `users/` read-only for the "rating as" picker.

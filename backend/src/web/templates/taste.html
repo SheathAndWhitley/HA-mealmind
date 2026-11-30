@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block title %}For you · MealMind{% endblock %}
+{% block content %}
+<h1>For you</h1>
+<div class="chips">
+  <span class="muted">Rating as:</span>
+  {% for key, label in raters %}
+  <a class="chip {{ 'active' if key == rater }}" href="{{ url_for('taste.set_rater', u=key, next=request.path) }}">{{ label }}</a>
+  {% endfor %}
+</div>
+
+{% if not rated %}
+<p class="empty">No ratings yet. Open a recipe and tap the stars; suggestions here and in the bot
+  adapt as you rate.</p>
+{% else %}
+<div class="taste-cols">
+  <section class="panel">
+    <h2>You seem to like</h2>
+    <ul class="taste-list">
+      {% for group, name, w in likes %}<li><span>{{ name|cap }} <span class="muted small">{{ group }}</span></span><span class="bar like" style="--w: {{ (w * 100)|round|int }}%"></span></li>
+      {% else %}<li class="muted">Nothing clear yet.</li>{% endfor %}
+    </ul>
+  </section>
+  <section class="panel">
+    <h2>Less keen on</h2>
+    <ul class="taste-list">
+      {% for group, name, w in dislikes %}<li><span>{{ name|cap }} <span class="muted small">{{ group }}</span></span><span class="bar dislike" style="--w: {{ (-w * 100)|round|int }}%"></span></li>
+      {% else %}<li class="muted">Nothing clear yet.</li>{% endfor %}
+    </ul>
+  </section>
+</div>
+{% endif %}
+
+<h2 class="spaced">Suggested next</h2>
+{% if suggestions %}
+<div class="grid">
+  {% for r in suggestions %}
+  <a class="card" href="{{ url_for('recipe', recipe_id=r.recipe_id) }}">
+    {% if r.image_url %}<img class="thumb" src="{{ r.image_url }}" alt="" loading="lazy" referrerpolicy="no-referrer">{% endif %}
+    <h2>{{ r.title|cap }}</h2>
+    {% if r.description %}<p class="desc">{{ r.description }}</p>{% endif %}
+    <p class="meta">
+      ⏱ {{ (r.preptime_minutes or 0) + (r.cooktime_minutes or 0) }} min
+      {% if r.continent %} · {{ r.continent|cap }}{% endif %}
+      {% if r.taste %} · taste {{ '%+.2f'|format(r.taste) }}{% endif %}
+      {% if r.pantry %} · pantry {{ '%.0f'|format(r.pantry * 100) }}%{% endif %}
+    </p>
+  </a>
+  {% endfor %}
+</div>
+{% else %}
+<p class="empty">You've rated every recipe. Add some more!</p>
+{% endif %}
+
+{% if rated %}
+<h2 class="spaced">Your ratings</h2>
+<ul class="rated">
+  {% for r in rated %}
+  <li><a href="{{ url_for('recipe', recipe_id=r.recipe_id) }}">{{ r.title|cap }}</a>
+      <span class="stars-static">{{ '★' * r.stars }}<span class="muted">{{ '★' * (5 - r.stars) }}</span></span></li>
+  {% endfor %}
+</ul>
+{% endif %}
+{% endblock %}

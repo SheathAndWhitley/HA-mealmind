@@ -2,7 +2,8 @@ import os
 import logging
 from dotenv import load_dotenv
 import telebot
-from recipe_picker import (get_recipe_html, random_dinners, bot_options_message,load_user_profile, personal_dinners)
+from recipe_picker import (get_recipe_html, random_dinners, bot_options_message,load_user_profile, personal_dinners,
+                           init_ratings, rate_recipe, taste_summary_html)
 
 offered_options = {}  
 seen_options = {}     
@@ -21,12 +22,12 @@ def build_dinner_options(chat_id, user_id, reroll=False):
     """Pick new dinners, remember them for this chat, return (text, keyboard)."""
     key = (chat_id, user_id)
     profile = load_user_profile(user_id)
+    seen = seen_options.get(key, set()) if reroll else set()
     if profile is None:
-        dinners = random_dinners()
+        dinners = random_dinners(user_id, exclude_ids=seen)
     else:
-        seen = seen_options.get(key, set()) if reroll else set()
         dinners = personal_dinners(profile, exclude_ids=seen)
-        seen_options[key] = seen | {r["recipe_id"] for r in dinners}
+    seen_options[key] = seen | {r["recipe_id"] for r in dinners}
 
     db_recipe_index, message = bot_options_message(dinners)
     offered_options[key] = db_recipe_index
@@ -57,6 +58,8 @@ def help(message):
         "/help - Show this help message.\n"
         "/dinner - Get a dinner suggestion.\n"
         "/pick - Pick one of the dinner options.\n"
+        "/taste - What I've learned from your ratings.\n"
+        "Rate a recipe with the stars under it; suggestions adapt to your ratings.\n"
     )
     bot.send_message(chat_id=message.chat.id, text=help_message)
 
@@ -106,7 +109,45 @@ def on_recipe(call):
     recipe_id = int(call.data)
     formatted_recipe = get_recipe_html(recipe_id)  # html formatted recipe from the db
     # TODO: Return engineering recipe for the selected recipe_id
-    bot.send_message(call.message.chat.id, formatted_recipe)
+    if formatted_recipe is None:
+        bot.send_message(call.message.chat.id, "That recipe no longer exists.")
+        return
+    bot.send_message(call.message.chat.id, formatted_recipe, reply_markup=rating_keyboard(recipe_id))
 
 
+def rating_keyboard(recipe_id, chosen=None):
+    kb = telebot.types.InlineKeyboardMarkup(row_width=5)
+    kb.add(*[
+        telebot.types.InlineKeyboardButton(
+            ("★" if chosen and n <= chosen else "☆") + str(n), callback_data=f"rate:{recipe_id}:{n}")
+        for n in range(1, 6)
+    ])
+    return kb
+
+
+@bot.callback_query_handler(func=lambda call: call.data.startswith("rate:"))
+def on_rate(call):
+    try:
+        _, recipe_id, stars = call.data.split(":")
+        recipe_id, stars = int(recipe_id), int(stars)
+    except ValueError:
+        bot.answer_callback_query(call.id)
+        return
+    if not rate_recipe(recipe_id, stars, call.from_user.id):
+        bot.answer_callback_query(call.id, "Couldn't save that rating.")
+        return
+    bot.answer_callback_query(call.id, f"Saved {stars}★, thanks! Suggestions will adapt.")
+    try:
+        bot.edit_message_reply_markup(call.message.chat.id, call.message.message_id,
+                                      reply_markup=rating_keyboard(recipe_id, stars))
+    except telebot.apihelper.ApiTelegramException:
+        pass  # same stars tapped twice: "message is not modified"
+
+
+@bot.message_handler(commands=["taste"])
+def taste(message):
+    bot.send_message(message.chat.id, taste_summary_html(message.from_user.id))
+
+
+init_ratings()
 bot.polling()

@@ -48,3 +48,14 @@ so only use it on your home network or Tailscale.
 
 Use a separate test bot token for this branch, so it doesn't conflict with the bot
 running on the ThinkCentre (Telegram only allows one poller per token).
+
+## Home Assistant integration (skeleton)
+
+`custom_components/mealmind` talks to the web backend's JSON API (`/api/...`), so the
+`web` container must be running. On the Home Assistant box, copy the folder to
+`<ha config>/custom_components/mealmind`, restart HA, then add **Mealmind** under
+Settings → Devices & services and enter the backend URL (e.g. `http://<thinkcentre-ip>:8099`).
+You get `sensor.mealmind_tonight_s_suggestion` and the services `mealmind.rate_meal` and
+`mealmind.reroll_suggestion`. LAN only: the backend has no login.
+
+Tests: `pip install pytest-homeassistant-custom-component && pytest -c tests/ha/pytest.ini tests/ha`

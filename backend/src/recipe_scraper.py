@@ -298,6 +298,8 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
             source TEXT,
             source_url TEXT NOT NULL UNIQUE,
             image_url TEXT,
+            parent_id INTEGER REFERENCES recipe_meta(recipe_id) ON DELETE SET NULL,
+            version_name TEXT,
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
             updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
         );
@@ -349,6 +351,9 @@ ADDED_COLUMNS = [
     ("recipe_steps", "section", "TEXT"),
     ("recipe_ingredients", "original_text", "TEXT"),
     ("recipe_ingredients", "group_name", "TEXT"),
+    # recipe versions (web UI "new version"): a copy points at its original
+    ("recipe_meta", "parent_id", "INTEGER REFERENCES recipe_meta(recipe_id) ON DELETE SET NULL"),
+    ("recipe_meta", "version_name", "TEXT"),
 ]
 
 
@@ -359,6 +364,7 @@ def _migrate(conn: sqlite3.Connection) -> None:
             existing = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
             if column not in existing:
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {col_type}")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_recipe_meta_parent ON recipe_meta(parent_id)")
 
 
 def _get_or_create(cursor: sqlite3.Cursor, table: str, id_col: str, name: str, category=None) -> int:

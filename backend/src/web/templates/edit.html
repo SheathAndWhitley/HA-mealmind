@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Edit {{ form.title|cap }} · MealMind{% endblock %}
+{% block content %}
+<a class="back" href="{{ url_for('recipe', recipe_id=recipe_id) }}">← Back to recipe</a>
+<h1>Edit recipe</h1>
+<section class="panel edit-panel">
+  <form method="post" action="{{ url_for('editing.edit', recipe_id=recipe_id) }}" class="manual">
+    <div class="row">
+      <label>Title <input name="title" required value="{{ form.title|cap }}"></label>
+      {% if is_version %}
+      <label>Version name <input name="version_name" maxlength="60" placeholder="veggie" value="{{ form.version_name }}"></label>
+      {% endif %}
+    </div>
+    <label>Short description <input name="description" value="{{ form.description }}"></label>
+    <div class="row">
+      <label>Prep (min) <input name="prep" type="number" min="0" value="{{ form.prep }}"></label>
+      <label>Cook (min) <input name="cook" type="number" min="0" value="{{ form.cook }}"></label>
+      <label>Serves <input name="servings" type="number" min="0" value="{{ form.servings }}"></label>
+    </div>
+    <label>Image URL <input name="image" type="url" placeholder="https://… (optional)" value="{{ form.image }}"></label>
+    <label>Tags <small class="muted">comma separated</small>
+      <input name="tags" placeholder="vegetarian, quick" value="{{ form.tags }}"></label>
+    <label>Ingredients <small class="muted">one per line; a line starting with “#” starts a group, e.g. “# For the sauce”</small>
+      <textarea name="ingredients" rows="14" required>{{ form.ingredients }}</textarea></label>
+    <label>Steps <small class="muted">one per line; “#” starts a section</small>
+      <textarea name="steps" rows="14" required>{{ form.steps }}</textarea></label>
+    <div class="actions">
+      <button type="submit">Save</button>
+      <a href="{{ url_for('recipe', recipe_id=recipe_id) }}">Cancel</a>
+    </div>
+  </form>
+</section>
+{% endblock %}
